@@ -2,11 +2,27 @@
 
 All notable changes to Codex Smart RTL are documented here.
 
+## [1.8.0] - 2026-12-14
+
+### Added
+
+- **Safe macOS update preparation:** `--prepare-update` restores the complete official bundle backup, verifies the publisher signature, then opens ChatGPT for its normal Sparkle update flow. It fails closed if the app is running, a backup is missing or incomplete, or signature verification fails.
+- **Widget controls:** Accessible RTL on/off control, explicit Smart detection / Force RTL mode, font presets, text-size control, and a live app/patch status line.
+
+### Fixed
+
+- **macOS ChatGPT 26.1201+ Support:** Preserve all `ElectronAsarIntegrity` entries when refreshing the framework-level integrity digest. Newer builds include `Resources/webview.asar` alongside `Resources/app.asar`; omitting it causes Electron to reject the patched app at launch.
+
+### Validation
+
+- `npm test` passes all 64 tests, including the safe-update success and fail-closed paths.
+- `npm pack --dry-run` produces the publishable v1.8.0 package.
+
 ## [Unreleased]
 
 ### Fixed
 
-- **macOS ChatGPT 26.1201+ Support**: Preserve all `ElectronAsarIntegrity` entries when refreshing the framework-level integrity digest. Newer builds include `Resources/webview.asar` alongside `Resources/app.asar`; omitting it causes Electron to reject the patched app at launch.
+- No unreleased changes.
 
 ## [1.6.5] - 2026-09-26
 
