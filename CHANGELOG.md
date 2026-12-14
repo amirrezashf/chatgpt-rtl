@@ -2,6 +2,21 @@
 
 All notable changes to Codex Smart RTL are documented here.
 
+## [Unreleased]
+
+- No unreleased changes.
+
+## [1.8.1] - 2026-12-14
+
+### Changed
+
+- **Explicit settings panel:** The purple globe button now opens and closes the panel on click. Hover no longer opens it; a visible × button and the Escape key close it. The closed panel is excluded from keyboard navigation.
+
+### Validation
+
+- `npm test` passes all 65 tests, including panel click, close-button, and Escape-key coverage.
+- `npm pack --dry-run` produces the publishable v1.8.1 package.
+
 ## [1.8.0] - 2026-12-14
 
 ### Added
@@ -17,12 +32,6 @@ All notable changes to Codex Smart RTL are documented here.
 
 - `npm test` passes all 64 tests, including the safe-update success and fail-closed paths.
 - `npm pack --dry-run` produces the publishable v1.8.0 package.
-
-## [Unreleased]
-
-### Fixed
-
-- No unreleased changes.
 
 ## [1.6.5] - 2026-09-26
 
