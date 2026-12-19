@@ -1,6 +1,6 @@
 {
   "name": "chatgpt-rtl",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "A smart RTL (Right-to-Left) and UI patcher with font & layout controls for ChatGPT desktop application.",
   "main": "./bin/index.js",
   "bin": {
