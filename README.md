@@ -24,17 +24,17 @@ A right-to-left and typography patch for the official [ChatGPT](https://chatgpt.
 
 ---
 
-ChatGPT Smart RTL adds Right-to-Left (RTL) support and typography controls to the **ChatGPT desktop app**. It sets the direction of each paragraph as you type and read, while keeping code blocks, math and the app's own sidebar and menus left-to-right.
+ChatGPT Smart RTL adds Right-to-Left (RTL) support and typography controls to the **ChatGPT desktop app**. It sets the direction of each paragraph as you type and read, while keeping code blocks, math, menus and app controls left-to-right; Persian/RTL conversation titles in the Codex sidebar are right-aligned.
 
 ## Features
 
 - **Natural text direction:** Choose **Smart detection** to align each paragraph, list item and table to its language, even while a reply is streaming; choose **Force RTL** when you want everything right-aligned.
 - **Code & math stay LTR:** Code blocks, bare arithmetic (`2 + 3 = 5`) and LaTeX (`$x^2$`) stay left-to-right inside RTL text.
 - **RTL tables:** Persian, Arabic and Hebrew tables read right-to-left, and each cell keeps its own direction.
-- **Conversation only:** RTL applies to the chat and the composer. The sidebar, menus and toolbars keep the app's native LTR.
-- **Typography your way:** Pick a Default, macOS-readable or Coding font preset, then fine-tune Persian/Arabic, English and code fonts. Text size and line height have separate sliders. Vazirmatn is embedded offline.
+- **Conversation only:** RTL applies to the chat and composer. Menus and toolbars keep the app's native LTR; only Persian/RTL conversation titles in the Codex sidebar are right-aligned.
+- **Typography your way:** Choose either Codex's selected font or this extension's embedded Vazirmatn font, then (for the extension font) pick a Default, macOS-readable or Coding preset and fine-tune Persian/Arabic, English and code fonts. Text size and line height have separate sliders.
 - **Persian keyboard fix:** `Shift + 2` types `@` instead of `٬`.
-- **Quick controls:** A floating settings panel in the bottom corner with an RTL switch, live app/patch status and light/dark theme support.
+- **Quick controls:** A floating settings panel in the bottom corner with an RTL switch, live app/patch status, full Persian panel translation and light/dark theme support.
 
 Settings are saved in `~/.chatgpt-rtl.json` and restored when you reopen the app.
 
@@ -176,10 +176,10 @@ ChatGPT Smart RTL یک ابزار خط فرمان برای افزودن پشتی
 - **جهت‌دهی متن:** در حالت **Smart detection** هر پاراگراف، آیتم لیست و جدول بر اساس زبان خودش راست‌چین یا چپ‌چین می‌شود، حتی وقتی پاسخ در حال نوشته‌شدن است. با **Force RTL** همه‌چیز راست‌چین می‌شود.
 - **کد و فرمول چپ‌چین می‌مانند:** بلوک‌های کد، محاسبه‌ها (`2 + 3 = 5`) و فرمول‌های LaTeX داخل متن فارسی چپ‌به‌راست می‌مانند.
 - **جدول راست‌به‌چپ:** جدول‌های فارسی از راست خوانده می‌شوند و هر خانه جهت خودش را نگه می‌دارد.
-- **فقط داخل گفتگو:** راست‌چین فقط روی چت و کادر نوشتن اعمال می‌شود؛ نوار کناری، منوها و نوار ابزار چپ‌چین می‌مانند.
-- **تایپوگرافی دلخواه:** preset آمادهٔ پیش‌فرض، خوانای macOS یا برنامه‌نویسی، فونت جدا برای فارسی/عربی، انگلیسی و کد، و تنظیم مستقل اندازهٔ متن و فاصلهٔ خطوط. فونت **وزیرمتن (Vazirmatn Variable)** بدون نیاز به اینترنت داخل ابزار است.
+- **فقط داخل گفتگو:** راست‌چین روی چت و کادر نوشتن اعمال می‌شود. منوها و نوار ابزار چپ‌چین می‌مانند؛ فقط عنوان گفت‌وگوهای فارسی/RTL در سایدبار Codex راست‌چین می‌شوند.
+- **تایپوگرافی دلخواه:** انتخاب کنید از فونت فعلی Codex استفاده شود یا فونت **وزیرمتن (Vazirmatn Variable)** این افزونه. در حالت افزونه می‌توانید preset پیش‌فرض، خوانای macOS یا برنامه‌نویسی را انتخاب و فونت فارسی/عربی، انگلیسی و کد را جداگانه تنظیم کنید. اندازهٔ متن و فاصلهٔ خطوط هم کنترل مستقل دارند.
 - **رفع مشکل کیبورد فارسی:** `Shift + 2` به جای «٬» علامت `@` تایپ می‌کند.
-- **دسترسی سریع:** پنل شناور با کلید روشن/خاموش RTL، وضعیت زندهٔ نسخهٔ برنامه و patch، و هماهنگی با تم روشن یا تیره.
+- **دسترسی سریع:** پنل شناور با کلید روشن/خاموش RTL، وضعیت زندهٔ نسخهٔ برنامه، ترجمهٔ کامل فارسی پنل، و هماهنگی با تم روشن یا تیره.
 
 تنظیمات در `~/.chatgpt-rtl.json` ذخیره می‌شوند.
 

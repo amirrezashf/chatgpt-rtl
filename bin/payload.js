@@ -32,6 +32,11 @@
         var forceRTL = directionMode === 'force';
         var fixAtSign = rtlConfig.fixAtSign !== false;
         var runtimeInfo = rtlConfig.runtime && typeof rtlConfig.runtime === 'object' ? rtlConfig.runtime : {};
+        // Keep the repository typography as the backward-compatible default.
+        // `codex` deliberately emits no font-family overrides, so Codex's own
+        // current custom-font setting remains the source of truth.
+        var fontMode = rtlConfig.fontMode === 'codex' ? 'codex' : 'repo';
+        var settingsLanguage = rtlConfig.settingsLanguage === 'fa' ? 'fa' : 'en';
 
         function safeFontName(value) {
             return String(value || '').replace(/[\\'"<>\r\n]/g, '').trim().slice(0, 80);
@@ -56,13 +61,23 @@
         var WRITING_SEL = '[contenteditable="true"], [data-lexical-editor="true"], textarea';
         var EDITOR_SEL = WRITING_SEL + ', [contenteditable=""], [contenteditable="plaintext-only"], [data-lexical-text="true"], .ProseMirror, [role="textbox"]';
 
-        // Codex is a natively LTR app; only the conversation should flip. Confine
-        // ALL direction work to the message thread (.thread-scroll-container) plus
-        // the composer, so the app's own chrome -- sidebar (aside.app-shell-left-panel),
-        // navigation, top menus, toolbars -- stays in its native LTR. Chrome must
-        // stay LTR to match the window-controls fix.
+        // Codex is a natively LTR app; conversation direction work stays confined
+        // to the message thread and composer. The one deliberate exception is a
+        // conversation title in the sidebar: a Persian/RTL title should read from
+        // the right, but navigation and other application chrome remain native LTR.
         var CONVERSATION_SEL = '.thread-scroll-container';
-        // Chrome we must never touch even via the global composer/input pass.
+        var SIDEBAR_ROOT_SEL = 'aside.app-shell-left-panel,aside[data-testid*="sidebar"],[data-testid*="sidebar"]';
+        var SIDEBAR_THREAD_CONTROL_SEL = [
+            'a[href*="/c/"]',
+            'a[href*="/chat/"]',
+            'a[href*="/threads/"]',
+            'a[href*="thread"]',
+            'a[href*="conversation"]',
+            '[data-testid*="thread"]',
+            '[data-testid*="conversation"]'
+        ].join(',');
+        var SIDEBAR_RTL_FLAG = 'data-codex-rtl-sidebar-title';
+        // Chrome we must never touch through the global composer/input pass.
         var CHROME_SEL = 'aside, nav, [role="navigation"], [role="menubar"], [role="toolbar"], header';
 
         // The live conversation roots. Falls back to the largest vertical scroller
@@ -652,6 +667,51 @@
             });
         }
 
+        function sidebarRoots() {
+            return Array.prototype.slice.call(document.querySelectorAll(SIDEBAR_ROOT_SEL));
+        }
+
+        function isSidebarNode(node) {
+            var el = (node && node.nodeType === 1) ? node : (node ? node.parentElement : null);
+            return !!(el && el.closest && el.closest(SIDEBAR_ROOT_SEL));
+        }
+
+        function addedNodeContainsSidebar(node) {
+            return !!(node && node.nodeType === 1 && (
+                (node.matches && node.matches(SIDEBAR_ROOT_SEL)) ||
+                (node.querySelector && node.querySelector(SIDEBAR_ROOT_SEL))
+            ));
+        }
+
+        function sidebarTitleLeaves(control) {
+            var leaves = qsa(control, 'span,div,p').filter(function (el) {
+                if (el !== control && el.closest && el.closest('button,a,[role="button"],[role="link"]') !== control) return false;
+                var text = (el.textContent || '').trim();
+                if (text.length < 2) return false;
+                return !el.querySelector('span,div,p');
+            });
+            return leaves.length ? leaves : [control];
+        }
+
+        // Apply direction only to the visual title leaf. Never assign `dir` to
+        // the sidebar action itself: its icon and context-menu controls must keep
+        // their original placement and keyboard semantics.
+        function processSidebarTitles() {
+            sidebarRoots().forEach(function (sidebar) {
+                qsa(sidebar, SIDEBAR_THREAD_CONTROL_SEL).forEach(function (control) {
+                    if (control.closest('.rtl-widget-container')) return;
+                    sidebarTitleLeaves(control).forEach(function (title) {
+                        var text = (title.textContent || '').trim();
+                        if (firstStrong(text) === 'rtl') {
+                            title.setAttribute(SIDEBAR_RTL_FLAG, 'rtl');
+                        } else {
+                            title.removeAttribute(SIDEBAR_RTL_FLAG);
+                        }
+                    });
+                });
+            });
+        }
+
         function processAll() {
             if (!rtlEnabled) return;
             // Scope every pass to the conversation thread; leave app chrome LTR.
@@ -663,6 +723,7 @@
                 forceCodeLTR(root);
             });
             processInput(); // composer lives outside the thread scroller
+            processSidebarTitles();
         }
 
         // Baseline stylesheet: passive plaintext for un-dir'd text, code/math LTR,
@@ -727,6 +788,9 @@
                     span.parentNode.replaceChild(document.createTextNode(span.textContent), span);
                 }
             });
+            document.querySelectorAll('[' + SIDEBAR_RTL_FLAG + ']').forEach(function (title) {
+                title.removeAttribute(SIDEBAR_RTL_FLAG);
+            });
         }
 
         // ================= DYNAMIC CSS (fonts / line-height / force / master) =================
@@ -739,9 +803,10 @@
                 return;
             }
 
+            var useRepositoryFont = fontMode === 'repo';
             var faFontRule = '';
             var faFontName = "'PersianOnlyFont'";
-            if (savedFaFont) {
+            if (useRepositoryFont && savedFaFont) {
                 faFontName = "'UserPersianFont', 'PersianOnlyFont'";
                 var baseFaFont = savedFaFont.replace(/[-\s]?Regular$/i, '');
                 faFontRule =
@@ -763,20 +828,24 @@
                 '{direction:rtl!important;text-align:right!important;unicode-bidi:isolate!important;}'
             ) : '';
 
-            rtlStyle.textContent = [
+            var fontStyles = useRepositoryFont ? [
                 faFontRule,
                 "@font-face{font-family:'PersianOnlyFont';src:url('data:font/woff2;base64," + fontBase64 + "') format('woff2');font-weight:100 900;unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF;}",
                 // Font scoped to the conversation + composer (not :root), so chrome keeps its own font.
                 CONVERSATION_SEL + ',' + CONVERSATION_SEL + ' *,' + COMPOSER + '{font-family:' + faFontName + ',' + enFontStr + ',"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol"!important;}',
                 ':root{--diffs-font-family:' + codeFontStr + '!important;--diffs-font-fallback:' + codeFontStr + '!important;}',
-                '.rtl-widget-container,.rtl-widget-container *{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important;}',
-                forceRtlStyle,
                 C + 'pre,' + C + 'code,' + C + 'pre *,' + C + 'code *,' + C + '[data-line] span{font-family:' + codeFontStr + '!important;}',
                 // Codex terminals are rendered outside the conversation scope.
-                '.xterm-dom-renderer-owner-1 .xterm-rows{font-family:' + codeFontStr + '!important;}',
+                '.xterm-dom-renderer-owner-1 .xterm-rows{font-family:' + codeFontStr + '!important;}'
+            ] : [];
+
+            rtlStyle.textContent = fontStyles.concat([
+                '.rtl-widget-container:not(.rtl-widget-fa),.rtl-widget-container:not(.rtl-widget-fa) *{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important;}',
+                '[' + SIDEBAR_RTL_FLAG + '="rtl"]{direction:rtl!important;text-align:right!important;unicode-bidi:plaintext!important;}',
+                forceRtlStyle,
                 [C + 'p', C + 'li', C + 'h1', C + 'h2', C + 'h3', '[contenteditable="true"] p', '[data-lexical-text="true"]'].join(',') + '{line-height:' + savedLH + '!important;}',
                 CONVERSATION_SEL + ',' + COMPOSER + '{font-size:' + savedTextSize + 'px!important;}'
-            ].join('\n');
+            ]).join('\n');
 
             if (!rtlStyle.parentNode) document.head.appendChild(rtlStyle);
         }
@@ -788,6 +857,7 @@
         function attachObserver() {
             if (_obs) return;
             var pendingMuts = [];
+            var sidebarDirty = false;
             function mutInsideEditor(m) {
                 var t = m.target;
                 var el = (t && t.nodeType === 1) ? t : (t ? t.parentElement : null);
@@ -799,6 +869,10 @@
                 for (var i = 0; i < muts.length; i++) {
                     var m = muts[i];
                     if (m.addedNodes.length === 0 && m.type !== 'characterData') continue;
+                    if (isSidebarNode(m.target)) sidebarDirty = true;
+                    m.addedNodes.forEach(function (node) {
+                        if (isSidebarNode(node) || addedNodeContainsSidebar(node)) sidebarDirty = true;
+                    });
                     if (mutInsideEditor(m)) continue;
                     // Only react to mutations inside the conversation thread -- app
                     // chrome (sidebar, menus) must stay LTR and never be reprocessed.
@@ -809,14 +883,19 @@
                     if (tel && tel.closest && tel.closest('.rtl-widget-container')) continue;
                     relevant.push(m);
                 }
-                if (!relevant.length) return;
+                if (!relevant.length && !sidebarDirty) return;
                 for (var j = 0; j < relevant.length; j++) pendingMuts.push(relevant[j]);
                 if (window._codexRtlT) return; // throttle
                 window._codexRtlT = setTimeout(function () {
                     window._codexRtlT = null;
                     if (!rtlEnabled) { pendingMuts = []; return; }
+                    if (sidebarDirty) {
+                        processSidebarTitles();
+                        sidebarDirty = false;
+                    }
                     var toProcess = pendingMuts;
                     pendingMuts = [];
+                    if (!toProcess.length) return;
                     var roots = new Set();
                     toProcess.forEach(function (m) {
                         m.addedNodes.forEach(function (n) { if (n.nodeType === 1) roots.add(n); });
@@ -888,7 +967,9 @@
                 enFont: savedEnFont,
                 codeFont: savedCodeFont,
                 lh: savedLH,
-                textSize: savedTextSize
+                textSize: savedTextSize,
+                fontMode: fontMode,
+                settingsLanguage: settingsLanguage
             }));
         }
 
@@ -909,6 +990,12 @@
                 // ChatGPT's desktop shell can introduce high stacking contexts. Keep this
                 // app-owned control above them so a successful renderer injection is visible.
                 '.rtl-widget-container{position:fixed!important;bottom:16px!important;right:16px!important;z-index:2147483647!important;display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;direction:ltr;font-family:inherit;}',
+                '.rtl-widget-container.rtl-widget-fa,.rtl-widget-container.rtl-widget-fa *{direction:rtl!important;text-align:right!important;unicode-bidi:isolate!important;}',
+                '.rtl-widget-container.rtl-widget-fa .rtl-setting-row{flex-direction:row-reverse!important;}',
+                '.rtl-widget-container.rtl-widget-fa .rtl-widget-close{right:auto!important;left:9px!important;}',
+                '.rtl-widget-container.rtl-widget-fa .rtl-font-input{direction:ltr!important;text-align:left!important;}',
+                '.rtl-widget-container.rtl-widget-fa .rtl-control-ltr{direction:ltr!important;text-align:left!important;}',
+                '.rtl-widget-container.rtl-widget-fa .rtl-widget-heading{text-align:center!important;}',
                 '.rtl-widget-trigger{width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:0;border-radius:9999px;background-color:#7c3aed;color:#fff;cursor:pointer;box-shadow:0 4px 14px rgba(109,40,217,.38);transition:transform .2s ease,background-color .2s ease,box-shadow .2s ease;}',
                 '.rtl-widget-trigger:hover{transform:scale(1.08);background-color:#6d28d9;box-shadow:0 6px 18px rgba(109,40,217,.5);}',
                 '.rtl-widget-trigger:focus-visible,.rtl-widget-close:focus-visible{outline:2px solid #c4b5fd;outline-offset:3px;}',
@@ -933,6 +1020,38 @@
             coding: { fa: '', en: '', code: 'Menlo' }
         };
 
+        var UI_TEXT = {
+            en: {
+                openSettings: 'Open RTL settings', closeSettings: 'Close RTL settings', settingsDialog: 'RTL settings',
+                heading: 'ChatGPT Smart RTL', enabled: 'Enabled', disabled: 'Disabled', language: 'Panel language',
+                english: 'English', persian: 'فارسی', textDirection: 'Text direction', smartDetection: 'Smart detection',
+                forceRtl: 'Force RTL', fontSource: 'Font source', codexFont: 'Use Codex selected font',
+                repositoryFont: 'Use this extension font', fontPreset: 'Font preset', defaultFont: 'Default (Vazirmatn)',
+                macosFont: 'macOS readable', codingFont: 'Coding (Menlo)', custom: 'Custom', faFont: 'FA/AR Font',
+                enFont: 'EN Font', codeFont: 'Code Font', lineHeight: 'Line height', textSize: 'Text size',
+                atSign: 'Type @ with Shift+2', atSignHelp: "Converts '٬' to '@' when you press Shift+2 on a Persian keyboard layout.",
+                github: 'Star on GitHub', defaultFaFont: 'Default: Vazirmatn', defaultSystemFont: 'Default: System',
+                fontControlsDisabled: 'Font controls are disabled while Codex controls typography.'
+            },
+            fa: {
+                openSettings: 'باز کردن تنظیمات راست‌چین', closeSettings: 'بستن تنظیمات راست‌چین', settingsDialog: 'تنظیمات راست‌چین',
+                heading: 'راست‌چین هوشمند ChatGPT', enabled: 'فعال', disabled: 'غیرفعال', language: 'زبان پنل',
+                english: 'English', persian: 'فارسی', textDirection: 'جهت متن', smartDetection: 'تشخیص هوشمند',
+                forceRtl: 'راست‌چین اجباری', fontSource: 'منبع فونت', codexFont: 'فونت انتخاب‌شده در Codex',
+                repositoryFont: 'فونت افزونه (Vazirmatn)', fontPreset: 'الگوی فونت', defaultFont: 'پیش‌فرض (Vazirmatn)',
+                macosFont: 'خوانا در macOS', codingFont: 'کدنویسی (Menlo)', custom: 'دلخواه', faFont: 'فونت فارسی/عربی',
+                enFont: 'فونت انگلیسی', codeFont: 'فونت کد', lineHeight: 'فاصلهٔ خطوط', textSize: 'اندازهٔ متن',
+                atSign: 'نوشتن @ با Shift+2', atSignHelp: "با فشردن Shift+2 در چیدمان فارسی، «٬» را به «@» تبدیل می‌کند.",
+                github: 'مشاهده در گیت‌هاب', defaultFaFont: 'پیش‌فرض: Vazirmatn', defaultSystemFont: 'پیش‌فرض: سیستم',
+                fontControlsDisabled: 'وقتی Codex فونت را تعیین می‌کند، تنظیمات فونت افزونه غیرفعال است.'
+            }
+        };
+
+        function t(key) {
+            var dictionary = UI_TEXT[settingsLanguage] || UI_TEXT.en;
+            return dictionary[key] || UI_TEXT.en[key] || key;
+        }
+
         function currentFontPreset() {
             for (var key in FONT_PRESETS) {
                 var preset = FONT_PRESETS[key];
@@ -944,72 +1063,90 @@
         var widgetWrapper = document.createElement('div');
         widgetWrapper.className = 'rtl-widget-container';
         widgetWrapper.innerHTML = `
-              <button id="rtl-widget-trigger" class="rtl-widget-trigger" type="button" aria-label="Open RTL settings" aria-expanded="false" aria-controls="rtl-widget-panel" title="Open RTL settings">
+              <button id="rtl-widget-trigger" class="rtl-widget-trigger" type="button" aria-label="${t('openSettings')}" aria-expanded="false" aria-controls="rtl-widget-panel" title="${t('openSettings')}">
                 <svg height="20" width="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20"></path><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
               </button>
 
-              <div id="rtl-widget-panel" class="rtl-widget-panel" role="dialog" aria-label="RTL settings" aria-hidden="true" inert>
+              <div id="rtl-widget-panel" class="rtl-widget-panel" role="dialog" aria-label="${t('settingsDialog')}" aria-hidden="true" inert>
                 <div class="relative flex max-h-full min-h-0 flex-col rounded-3xl bg-token-dropdown-background pt-3 border border-token-border-default shadow-md">
                   <div class="flex flex-col gap-2 px-3 pb-3 pt-0 w-full h-full" style="display: flex; flex-direction: column; gap: 8px;">
 
                     <div class="border-b border-token-border-default pb-2 mb-1 text-center" style="text-align: center !important;">
-                        <div class="electron:heading-lg heading-base truncate text-center" style="color: var(--color-token-foreground); display: flex !important; justify-content: center !important; text-align: center; width: 100%;">ChatGPT Smart RTL</div>
-                        <button id="rtl-widget-close" class="rtl-widget-close" type="button" aria-label="Close RTL settings" title="Close">×</button>
+                        <div class="rtl-widget-heading electron:heading-lg heading-base truncate text-center" data-i18n="heading" style="color: var(--color-token-foreground); display: flex !important; justify-content: center !important; text-align: center; width: 100%;">${t('heading')}</div>
+                        <button id="rtl-widget-close" class="rtl-widget-close" type="button" aria-label="${t('closeSettings')}" title="${t('closeSettings')}">×</button>
                     </div>
 
                     <div class="flex items-center justify-between gap-4 px-1" style="display: flex; justify-content: space-between; align-items: center;">
-                      <span id="rtl-toggle-label" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${rtlEnabled ? 'Enabled' : 'Disabled'}</span>
-                      <button id="rtl-toggle-btn" type="button" role="switch" aria-checked="${rtlEnabled ? 'true' : 'false'}" aria-label="Toggle RTL" style="background-color: ${rtlEnabled ? 'var(--color-token-charts-blue, #339cff)' : '#555'}; border: none; cursor: pointer; height: 24px; width: 44px; border-radius: 9999px; position: relative;">
+                      <span id="rtl-toggle-label" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${rtlEnabled ? t('enabled') : t('disabled')}</span>
+                      <button id="rtl-toggle-btn" type="button" role="switch" aria-checked="${rtlEnabled ? 'true' : 'false'}" aria-label="${t('settingsDialog')}" style="background-color: ${rtlEnabled ? 'var(--color-token-charts-blue, #339cff)' : '#555'}; border: none; cursor: pointer; height: 24px; width: 44px; border-radius: 9999px; position: relative;">
                         <span id="rtl-toggle-knob" style="margin-left: 4px; transform: ${rtlEnabled ? 'translateX(20px)' : 'translateX(0)'}; transition: transform 0.2s; height: 16px; width: 16px; border-radius: 9999px; background: #fff; display: block;"></span>
                       </button>
                     </div>
 
+                    <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                      <span data-i18n="language" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('language')}</span>
+                      <select id="rtl-language" aria-label="${t('language')}" class="h-7 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none" style="max-width: 145px; cursor: pointer;">
+                        <option value="en" ${settingsLanguage === 'en' ? 'selected' : ''}>${t('english')}</option>
+                        <option value="fa" ${settingsLanguage === 'fa' ? 'selected' : ''}>${t('persian')}</option>
+                      </select>
+                    </div>
+
                     <div id="rtl-settings-wrapper" style="position: relative; z-index: 10; opacity: ${rtlEnabled ? '1' : '0.4'}; pointer-events: ${rtlEnabled ? 'auto' : 'none'}; display: flex; flex-direction: column; gap: 8px; transition: opacity 0.3s;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Text direction</span>
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="textDirection" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('textDirection')}</span>
                           <select id="rtl-direction-mode" aria-label="Text direction mode" class="h-7 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none" style="max-width: 145px; cursor: pointer;">
-                            <option value="smart" ${directionMode === 'smart' ? 'selected' : ''}>Smart detection</option>
-                            <option value="force" ${directionMode === 'force' ? 'selected' : ''}>Force RTL</option>
+                            <option value="smart" ${directionMode === 'smart' ? 'selected' : ''}>${t('smartDetection')}</option>
+                            <option value="force" ${directionMode === 'force' ? 'selected' : ''}>${t('forceRtl')}</option>
                           </select>
                         </div>
 
                         <div class="h-px bg-token-border-default w-full"></div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Font preset</span>
-                          <select id="rtl-font-preset" aria-label="Font preset" class="h-7 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none" style="max-width: 145px; cursor: pointer;">
-                            <option value="default" ${currentFontPreset() === 'default' ? 'selected' : ''}>Default (Vazirmatn)</option>
-                            <option value="macos" ${currentFontPreset() === 'macos' ? 'selected' : ''}>macOS readable</option>
-                            <option value="coding" ${currentFontPreset() === 'coding' ? 'selected' : ''}>Coding (Menlo)</option>
-                            <option value="custom" ${currentFontPreset() === 'custom' ? 'selected' : ''}>Custom</option>
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="fontSource" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('fontSource')}</span>
+                          <select id="rtl-font-mode" aria-label="${t('fontSource')}" class="h-7 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none" style="max-width: 145px; cursor: pointer;">
+                            <option value="codex" ${fontMode === 'codex' ? 'selected' : ''}>${t('codexFont')}</option>
+                            <option value="repo" ${fontMode === 'repo' ? 'selected' : ''}>${t('repositoryFont')}</option>
                           </select>
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">FA/AR Font</span>
-                          <input id="rtl-fafont-input" type="text" placeholder="Default: Vazirmatn" value="${savedFaFont}" class="focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
+                        <div id="rtl-font-controls" style="display: flex; flex-direction: column; gap: 8px;">
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="fontPreset" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('fontPreset')}</span>
+                          <select id="rtl-font-preset" aria-label="Font preset" class="h-7 rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none" style="max-width: 145px; cursor: pointer;">
+                            <option value="default" ${currentFontPreset() === 'default' ? 'selected' : ''}>${t('defaultFont')}</option>
+                            <option value="macos" ${currentFontPreset() === 'macos' ? 'selected' : ''}>${t('macosFont')}</option>
+                            <option value="coding" ${currentFontPreset() === 'coding' ? 'selected' : ''}>${t('codingFont')}</option>
+                            <option value="custom" ${currentFontPreset() === 'custom' ? 'selected' : ''}>${t('custom')}</option>
+                          </select>
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">EN Font</span>
-                          <input id="rtl-enfont-input" type="text" placeholder="Default: System" value="${savedEnFont}" class="focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="faFont" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('faFont')}</span>
+                          <input id="rtl-fafont-input" type="text" placeholder="${t('defaultFaFont')}" value="${savedFaFont}" class="rtl-font-input focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Code Font</span>
-                          <input id="rtl-codefont-input" type="text" placeholder="Default: System" value="${savedCodeFont}" class="focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="enFont" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('enFont')}</span>
+                          <input id="rtl-enfont-input" type="text" placeholder="${t('defaultSystemFont')}" value="${savedEnFont}" class="rtl-font-input focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 28px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Line Height</span>
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                          <span data-i18n="codeFont" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('codeFont')}</span>
+                          <input id="rtl-codefont-input" type="text" placeholder="${t('defaultSystemFont')}" value="${savedCodeFont}" class="rtl-font-input focus-visible:ring-token-focus h-7 w-full max-w-[8.5rem] rounded-lg border border-token-border bg-token-input-background px-2 text-xs text-token-text-primary shadow-sm outline-none focus-visible:ring-2 max-sm:max-w-none" spellcheck="false">
+                        </div>
+                        </div>
+
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 28px;">
+                          <span data-i18n="lineHeight" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('lineHeight')}</span>
                           <div style="display: flex; align-items: center; gap: 8px;">
                             <input id="rtl-lh-input" type="range" min="1.2" max="2.5" step="0.1" value="${savedLH}" style="width: 80px; cursor: pointer; accent-color: var(--color-token-charts-blue, #339cff);">
                             <button id="rtl-lh-reset" type="button" class="text-token-text-primary opacity-50 hover:opacity-100 transition-opacity cursor-pointer text-sm" style="background: none; border: none; padding: 0;">↺</button>
                           </div>
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 28px;">
-                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Text Size <span id="rtl-size-value">${savedTextSize}px</span></span>
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 28px;">
+                          <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);"><span data-i18n="textSize">${t('textSize')}</span> <span id="rtl-size-value">${savedTextSize}px</span></span>
                           <div style="display: flex; align-items: center; gap: 8px;">
                             <input id="rtl-size-input" type="range" min="13" max="22" step="1" value="${savedTextSize}" aria-label="Text size" style="width: 80px; cursor: pointer; accent-color: var(--color-token-charts-blue, #339cff);">
                             <button id="rtl-size-reset" type="button" class="text-token-text-primary opacity-50 hover:opacity-100 transition-opacity cursor-pointer text-sm" style="background: none; border: none; padding: 0;">↺</button>
@@ -1018,12 +1155,12 @@
 
                         <div class="h-px bg-token-border-default w-full"></div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                        <div class="rtl-setting-row" style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
                           <div style="display: flex; align-items: center; gap: 4px;">
-                            <span class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">Type @ with Shift+2</span>
+                            <span data-i18n="atSign" class="font-medium text-xs" style="font-size: 12px; color: var(--color-token-foreground);">${t('atSign')}</span>
                             <div class="rtl-info-icon" style="color: var(--color-token-foreground); cursor: pointer; margin-left: 2px;">
                               <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 -960 960 960" fill="currentColor"><path d="M450-290h60V-520H450v230Zm52.92-307.75q9.38-9.29 9.38-23.02t-9.29-23.02T480-653.07t-23.02,9.29t-9.29,23.02t9.38,23.02T480-588.46t22.92-9.29ZM480.07-100q-78.84,0-148.2-29.92T211.18-211.13T129.93-331.76T100-479.93t29.92-148.2t81.21-120.68t120.63-81.25T479.93-860t148.2,29.92t120.68,81.21t81.25,120.63T860-480.07t-29.92,148.2T748.87-211.18T628.24-129.93T480.07-100ZM480-160q134,0 227-93t93-227T707-707T480-800T253-707T160-480t93,227t227,93Zm0-320Z"></path></svg>
-                              <div class="rtl-tooltip">Automatically converts '٬' to '@' when you press Shift+2 on a Persian keyboard layout.</div>
+                              <div data-i18n="atSignHelp" class="rtl-tooltip">${t('atSignHelp')}</div>
                             </div>
                           </div>
                           <button id="rtl-at-btn" type="button" style="background-color: ${fixAtSign ? 'var(--color-token-charts-blue, #339cff)' : '#555'}; border: none; cursor: pointer; height: 24px; width: 44px; border-radius: 9999px; position: relative;">
@@ -1037,7 +1174,7 @@
 
                         <a href="https://github.com/mmnaderi/chatgpt-rtl" target="_blank" class="rtl-github-link">
                           <svg height="14" width="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>
-                          Star on GitHub
+                          <span data-i18n="github">${t('github')}</span>
                         </a>
                     </div>
                   </div>
@@ -1052,8 +1189,11 @@
         var _wToggleBtn = document.getElementById('rtl-toggle-btn');
         var _wToggleKnob = document.getElementById('rtl-toggle-knob');
         var _wToggleLabel = document.getElementById('rtl-toggle-label');
+        var _wLanguage = document.getElementById('rtl-language');
         var _wSettingsWrapper = document.getElementById('rtl-settings-wrapper');
         var _wDirectionMode = document.getElementById('rtl-direction-mode');
+        var _wFontMode = document.getElementById('rtl-font-mode');
+        var _wFontControls = document.getElementById('rtl-font-controls');
         var _wFontPreset = document.getElementById('rtl-font-preset');
         var _wAtBtn = document.getElementById('rtl-at-btn');
         var _wAtKnob = document.getElementById('rtl-at-knob');
@@ -1091,19 +1231,74 @@
         });
 
         function updateWidgetStatus() {
-            var app = runtimeInfo.appVersion ? 'ChatGPT ' + runtimeInfo.appVersion : 'ChatGPT version unknown';
-            var patch = runtimeInfo.patchVersion ? 'Patch ' + runtimeInfo.patchVersion : 'Patch version unknown';
-            _wStatus.textContent = app + ' · ' + patch + ' · RTL ' + (rtlEnabled ? 'on' : 'off') + ' · ' + (directionMode === 'smart' ? 'smart detection' : 'forced RTL');
+            var app = runtimeInfo.appVersion ? 'ChatGPT ' + runtimeInfo.appVersion : 'ChatGPT';
+            var patch = runtimeInfo.patchVersion ? runtimeInfo.patchVersion : '—';
+            if (settingsLanguage === 'fa') {
+                _wStatus.textContent = app + ' · نگارش پچ ' + patch + ' · راست‌چین ' + (rtlEnabled ? 'فعال' : 'غیرفعال') + ' · ' + (directionMode === 'smart' ? 'تشخیص هوشمند' : 'راست‌چین اجباری');
+                return;
+            }
+            _wStatus.textContent = app + ' · Patch ' + patch + ' · RTL ' + (rtlEnabled ? 'on' : 'off') + ' · ' + (directionMode === 'smart' ? 'smart detection' : 'forced RTL');
         }
 
         function refreshFontPreset() {
             _wFontPreset.value = currentFontPreset();
         }
 
+        function setOptionText(select, value, text) {
+            var option = select.querySelector('option[value="' + value + '"]');
+            if (option) option.textContent = text;
+        }
+
+        function syncFontModeState() {
+            var usingRepositoryFont = fontMode === 'repo';
+            _wFontControls.style.opacity = usingRepositoryFont ? '1' : '0.45';
+            _wFontControls.style.pointerEvents = usingRepositoryFont ? 'auto' : 'none';
+            _wFontControls.title = usingRepositoryFont ? '' : t('fontControlsDisabled');
+            [_wFontPreset, _wFaFontInput, _wEnFontInput, _wCodeFontInput].forEach(function (control) {
+                control.disabled = !usingRepositoryFont;
+            });
+        }
+
+        function applyWidgetLocale() {
+            var isPersian = settingsLanguage === 'fa';
+            widgetWrapper.classList.toggle('rtl-widget-fa', isPersian);
+            widgetWrapper.lang = isPersian ? 'fa' : 'en';
+            widgetWrapper.dir = isPersian ? 'rtl' : 'ltr';
+            widgetWrapper.querySelectorAll('[data-i18n]').forEach(function (el) {
+                el.textContent = t(el.getAttribute('data-i18n'));
+            });
+            _wTrigger.setAttribute('aria-label', t('openSettings'));
+            _wTrigger.title = t('openSettings');
+            _wPanel.setAttribute('aria-label', t('settingsDialog'));
+            _wClose.setAttribute('aria-label', t('closeSettings'));
+            _wClose.title = t('closeSettings');
+            _wToggleBtn.setAttribute('aria-label', t('settingsDialog'));
+            _wLanguage.setAttribute('aria-label', t('language'));
+            _wDirectionMode.setAttribute('aria-label', t('textDirection'));
+            _wFontMode.setAttribute('aria-label', t('fontSource'));
+            _wFontPreset.setAttribute('aria-label', t('fontPreset'));
+            _wFaFontInput.placeholder = t('defaultFaFont');
+            _wEnFontInput.placeholder = t('defaultSystemFont');
+            _wCodeFontInput.placeholder = t('defaultSystemFont');
+            setOptionText(_wLanguage, 'en', t('english'));
+            setOptionText(_wLanguage, 'fa', t('persian'));
+            setOptionText(_wDirectionMode, 'smart', t('smartDetection'));
+            setOptionText(_wDirectionMode, 'force', t('forceRtl'));
+            setOptionText(_wFontMode, 'codex', t('codexFont'));
+            setOptionText(_wFontMode, 'repo', t('repositoryFont'));
+            setOptionText(_wFontPreset, 'default', t('defaultFont'));
+            setOptionText(_wFontPreset, 'macos', t('macosFont'));
+            setOptionText(_wFontPreset, 'coding', t('codingFont'));
+            setOptionText(_wFontPreset, 'custom', t('custom'));
+            _wToggleLabel.innerText = rtlEnabled ? t('enabled') : t('disabled');
+            syncFontModeState();
+            updateWidgetStatus();
+        }
+
         _wToggleBtn.addEventListener('click', function () {
             rtlEnabled = !rtlEnabled;
             saveConfig();
-            _wToggleLabel.innerText = rtlEnabled ? 'Enabled' : 'Disabled';
+            _wToggleLabel.innerText = rtlEnabled ? t('enabled') : t('disabled');
             _wSettingsWrapper.style.opacity = rtlEnabled ? '1' : '0.4';
             _wSettingsWrapper.style.pointerEvents = rtlEnabled ? 'auto' : 'none';
             _wToggleKnob.style.transform = rtlEnabled ? 'translateX(20px)' : 'translateX(0)';
@@ -1120,6 +1315,19 @@
             updateDynamicCSS();
             processAll();
             updateWidgetStatus();
+        });
+
+        _wLanguage.addEventListener('change', function () {
+            settingsLanguage = _wLanguage.value === 'fa' ? 'fa' : 'en';
+            saveConfig();
+            applyWidgetLocale();
+        });
+
+        _wFontMode.addEventListener('change', function () {
+            fontMode = _wFontMode.value === 'codex' ? 'codex' : 'repo';
+            saveConfig();
+            syncFontModeState();
+            updateDynamicCSS();
         });
 
         _wAtBtn.addEventListener('click', function () {
@@ -1187,7 +1395,7 @@
             updateDynamicCSS();
         });
 
-        updateWidgetStatus();
+        applyWidgetLocale();
 
         _wLhResetBtn.addEventListener('click', function () {
             _wLhInput.value = '1.6';

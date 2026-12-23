@@ -27,6 +27,11 @@
         var forceRTL = directionMode === 'force';
         var fixAtSign = rtlConfig.fixAtSign !== false;
         var runtimeInfo = rtlConfig.runtime && typeof rtlConfig.runtime === 'object' ? rtlConfig.runtime : {};
+        // Keep the repository typography as the backward-compatible default.
+        // `codex` deliberately emits no font-family overrides, so Codex's own
+        // current custom-font setting remains the source of truth.
+        var fontMode = rtlConfig.fontMode === 'codex' ? 'codex' : 'repo';
+        var settingsLanguage = rtlConfig.settingsLanguage === 'fa' ? 'fa' : 'en';
 
         function safeFontName(value) {
             return String(value || '').replace(/[\\'"<>\r\n]/g, '').trim().slice(0, 80);
@@ -51,13 +56,23 @@
         var WRITING_SEL = '[contenteditable="true"], [data-lexical-editor="true"], textarea';
         var EDITOR_SEL = WRITING_SEL + ', [contenteditable=""], [contenteditable="plaintext-only"], [data-lexical-text="true"], .ProseMirror, [role="textbox"]';
 
-        // Codex is a natively LTR app; only the conversation should flip. Confine
-        // ALL direction work to the message thread (.thread-scroll-container) plus
-        // the composer, so the app's own chrome -- sidebar (aside.app-shell-left-panel),
-        // navigation, top menus, toolbars -- stays in its native LTR. Chrome must
-        // stay LTR to match the window-controls fix.
+        // Codex is a natively LTR app; conversation direction work stays confined
+        // to the message thread and composer. The one deliberate exception is a
+        // conversation title in the sidebar: a Persian/RTL title should read from
+        // the right, but navigation and other application chrome remain native LTR.
         var CONVERSATION_SEL = '.thread-scroll-container';
-        // Chrome we must never touch even via the global composer/input pass.
+        var SIDEBAR_ROOT_SEL = 'aside.app-shell-left-panel,aside[data-testid*="sidebar"],[data-testid*="sidebar"]';
+        var SIDEBAR_THREAD_CONTROL_SEL = [
+            'a[href*="/c/"]',
+            'a[href*="/chat/"]',
+            'a[href*="/threads/"]',
+            'a[href*="thread"]',
+            'a[href*="conversation"]',
+            '[data-testid*="thread"]',
+            '[data-testid*="conversation"]'
+        ].join(',');
+        var SIDEBAR_RTL_FLAG = 'data-codex-rtl-sidebar-title';
+        // Chrome we must never touch through the global composer/input pass.
         var CHROME_SEL = 'aside, nav, [role="navigation"], [role="menubar"], [role="toolbar"], header';
 
         // The live conversation roots. Falls back to the largest vertical scroller
@@ -361,6 +376,51 @@
             });
         }
 
+        function sidebarRoots() {
+            return Array.prototype.slice.call(document.querySelectorAll(SIDEBAR_ROOT_SEL));
+        }
+
+        function isSidebarNode(node) {
+            var el = (node && node.nodeType === 1) ? node : (node ? node.parentElement : null);
+            return !!(el && el.closest && el.closest(SIDEBAR_ROOT_SEL));
+        }
+
+        function addedNodeContainsSidebar(node) {
+            return !!(node && node.nodeType === 1 && (
+                (node.matches && node.matches(SIDEBAR_ROOT_SEL)) ||
+                (node.querySelector && node.querySelector(SIDEBAR_ROOT_SEL))
+            ));
+        }
+
+        function sidebarTitleLeaves(control) {
+            var leaves = qsa(control, 'span,div,p').filter(function (el) {
+                if (el !== control && el.closest && el.closest('button,a,[role="button"],[role="link"]') !== control) return false;
+                var text = (el.textContent || '').trim();
+                if (text.length < 2) return false;
+                return !el.querySelector('span,div,p');
+            });
+            return leaves.length ? leaves : [control];
+        }
+
+        // Apply direction only to the visual title leaf. Never assign `dir` to
+        // the sidebar action itself: its icon and context-menu controls must keep
+        // their original placement and keyboard semantics.
+        function processSidebarTitles() {
+            sidebarRoots().forEach(function (sidebar) {
+                qsa(sidebar, SIDEBAR_THREAD_CONTROL_SEL).forEach(function (control) {
+                    if (control.closest('.rtl-widget-container')) return;
+                    sidebarTitleLeaves(control).forEach(function (title) {
+                        var text = (title.textContent || '').trim();
+                        if (firstStrong(text) === 'rtl') {
+                            title.setAttribute(SIDEBAR_RTL_FLAG, 'rtl');
+                        } else {
+                            title.removeAttribute(SIDEBAR_RTL_FLAG);
+                        }
+                    });
+                });
+            });
+        }
+
         function processAll() {
             if (!rtlEnabled) return;
             // Scope every pass to the conversation thread; leave app chrome LTR.
@@ -372,6 +432,7 @@
                 forceCodeLTR(root);
             });
             processInput(); // composer lives outside the thread scroller
+            processSidebarTitles();
         }
 
         // Baseline stylesheet: passive plaintext for un-dir'd text, code/math LTR,
@@ -436,6 +497,9 @@
                     span.parentNode.replaceChild(document.createTextNode(span.textContent), span);
                 }
             });
+            document.querySelectorAll('[' + SIDEBAR_RTL_FLAG + ']').forEach(function (title) {
+                title.removeAttribute(SIDEBAR_RTL_FLAG);
+            });
         }
 
         // ================= DYNAMIC CSS (fonts / line-height / force / master) =================
@@ -448,9 +512,10 @@
                 return;
             }
 
+            var useRepositoryFont = fontMode === 'repo';
             var faFontRule = '';
             var faFontName = "'PersianOnlyFont'";
-            if (savedFaFont) {
+            if (useRepositoryFont && savedFaFont) {
                 faFontName = "'UserPersianFont', 'PersianOnlyFont'";
                 var baseFaFont = savedFaFont.replace(/[-\s]?Regular$/i, '');
                 faFontRule =
@@ -472,20 +537,24 @@
                 '{direction:rtl!important;text-align:right!important;unicode-bidi:isolate!important;}'
             ) : '';
 
-            rtlStyle.textContent = [
+            var fontStyles = useRepositoryFont ? [
                 faFontRule,
                 "@font-face{font-family:'PersianOnlyFont';src:url('data:font/woff2;base64," + fontBase64 + "') format('woff2');font-weight:100 900;unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF;}",
                 // Font scoped to the conversation + composer (not :root), so chrome keeps its own font.
                 CONVERSATION_SEL + ',' + CONVERSATION_SEL + ' *,' + COMPOSER + '{font-family:' + faFontName + ',' + enFontStr + ',"Apple Color Emoji","Segoe UI Emoji","Segoe UI Symbol"!important;}',
                 ':root{--diffs-font-family:' + codeFontStr + '!important;--diffs-font-fallback:' + codeFontStr + '!important;}',
-                '.rtl-widget-container,.rtl-widget-container *{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important;}',
-                forceRtlStyle,
                 C + 'pre,' + C + 'code,' + C + 'pre *,' + C + 'code *,' + C + '[data-line] span{font-family:' + codeFontStr + '!important;}',
                 // Codex terminals are rendered outside the conversation scope.
-                '.xterm-dom-renderer-owner-1 .xterm-rows{font-family:' + codeFontStr + '!important;}',
+                '.xterm-dom-renderer-owner-1 .xterm-rows{font-family:' + codeFontStr + '!important;}'
+            ] : [];
+
+            rtlStyle.textContent = fontStyles.concat([
+                '.rtl-widget-container:not(.rtl-widget-fa),.rtl-widget-container:not(.rtl-widget-fa) *{direction:ltr!important;text-align:left!important;unicode-bidi:isolate!important;}',
+                '[' + SIDEBAR_RTL_FLAG + '="rtl"]{direction:rtl!important;text-align:right!important;unicode-bidi:plaintext!important;}',
+                forceRtlStyle,
                 [C + 'p', C + 'li', C + 'h1', C + 'h2', C + 'h3', '[contenteditable="true"] p', '[data-lexical-text="true"]'].join(',') + '{line-height:' + savedLH + '!important;}',
                 CONVERSATION_SEL + ',' + COMPOSER + '{font-size:' + savedTextSize + 'px!important;}'
-            ].join('\n');
+            ]).join('\n');
 
             if (!rtlStyle.parentNode) document.head.appendChild(rtlStyle);
         }
@@ -497,6 +566,7 @@
         function attachObserver() {
             if (_obs) return;
             var pendingMuts = [];
+            var sidebarDirty = false;
             function mutInsideEditor(m) {
                 var t = m.target;
                 var el = (t && t.nodeType === 1) ? t : (t ? t.parentElement : null);
@@ -508,6 +578,10 @@
                 for (var i = 0; i < muts.length; i++) {
                     var m = muts[i];
                     if (m.addedNodes.length === 0 && m.type !== 'characterData') continue;
+                    if (isSidebarNode(m.target)) sidebarDirty = true;
+                    m.addedNodes.forEach(function (node) {
+                        if (isSidebarNode(node) || addedNodeContainsSidebar(node)) sidebarDirty = true;
+                    });
                     if (mutInsideEditor(m)) continue;
                     // Only react to mutations inside the conversation thread -- app
                     // chrome (sidebar, menus) must stay LTR and never be reprocessed.
@@ -518,14 +592,19 @@
                     if (tel && tel.closest && tel.closest('.rtl-widget-container')) continue;
                     relevant.push(m);
                 }
-                if (!relevant.length) return;
+                if (!relevant.length && !sidebarDirty) return;
                 for (var j = 0; j < relevant.length; j++) pendingMuts.push(relevant[j]);
                 if (window._codexRtlT) return; // throttle
                 window._codexRtlT = setTimeout(function () {
                     window._codexRtlT = null;
                     if (!rtlEnabled) { pendingMuts = []; return; }
+                    if (sidebarDirty) {
+                        processSidebarTitles();
+                        sidebarDirty = false;
+                    }
                     var toProcess = pendingMuts;
                     pendingMuts = [];
+                    if (!toProcess.length) return;
                     var roots = new Set();
                     toProcess.forEach(function (m) {
                         m.addedNodes.forEach(function (n) { if (n.nodeType === 1) roots.add(n); });
@@ -597,7 +676,9 @@
                 enFont: savedEnFont,
                 codeFont: savedCodeFont,
                 lh: savedLH,
-                textSize: savedTextSize
+                textSize: savedTextSize,
+                fontMode: fontMode,
+                settingsLanguage: settingsLanguage
             }));
         }
 
