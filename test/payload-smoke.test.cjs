@@ -38,6 +38,9 @@ function run(config) {
             <nav role="navigation"><a id="nav-item">مهمة جديدة</a><a>الدردشة</a></nav>
             <a href="/c/fa-thread"><span id="fa-thread-title">پروژهٔ فارسی Codex</span></a>
             <a href="/c/en-thread"><span id="en-thread-title">English project title</span></a>
+            <button data-thread-id="ar-thread"><span id="ar-thread-title">محادثة عربية</span></button>
+            <button data-conversation-id="he-thread"><span id="he-thread-title">שיחה בעברית</span></button>
+            <button id="sidebar-action">شروع گفت‌وگو</button>
         </aside>
         <main>
             <div class="thread-scroll-container">
@@ -289,11 +292,17 @@ test('only Persian conversation titles in the Codex sidebar are right-aligned', 
     const doc = window.document;
     const persianTitle = doc.getElementById('fa-thread-title');
     const englishTitle = doc.getElementById('en-thread-title');
+    const arabicTitle = doc.getElementById('ar-thread-title');
+    const hebrewTitle = doc.getElementById('he-thread-title');
     const navigationLabel = doc.getElementById('nav-item');
+    const sidebarAction = doc.getElementById('sidebar-action');
 
     assert.equal(persianTitle.getAttribute('data-codex-rtl-sidebar-title'), 'rtl');
     assert.equal(englishTitle.hasAttribute('data-codex-rtl-sidebar-title'), false);
+    assert.equal(arabicTitle.getAttribute('data-codex-rtl-sidebar-title'), 'rtl');
+    assert.equal(hebrewTitle.getAttribute('data-codex-rtl-sidebar-title'), 'rtl');
     assert.equal(navigationLabel.hasAttribute('data-codex-rtl-sidebar-title'), false);
+    assert.equal(sidebarAction.hasAttribute('data-codex-rtl-sidebar-title'), false);
     assert.match(doc.getElementById('codex-rtl-style').textContent, /data-codex-rtl-sidebar-title/);
 });
 

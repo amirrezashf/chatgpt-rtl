@@ -33,6 +33,8 @@ import { prepareMacUpdate } from './macos-update.js';
 import { updateWindowsAsarIntegrity } from './windows-asar-integrity.js';
 import { buildShortcutInvocation } from './windows-shortcut.cjs';
 import { acquireOperationLock } from './operation-lock.js';
+import { assertMacAppIsNotRunning } from './macos-process.js';
+import { inspectPatchStatus, needsReapply } from './patch-status.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,9 +45,11 @@ const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 const args = process.argv.slice(2);
 const isRestore = args.includes('--restore');
 const isPrepareUpdate = args.includes('--prepare-update');
+const isReapply = args.includes('--reapply');
+const isStatus = args.includes('--status');
 
-if (isRestore && isPrepareUpdate) {
-    console.error(red('\n✖ Use either --restore or --prepare-update, not both.\n'));
+if ([isRestore, isPrepareUpdate, isReapply, isStatus].filter(Boolean).length > 1) {
+    console.error(red('\n✖ Use only one of --restore, --prepare-update, --reapply, or --status.\n'));
     process.exit(1);
 }
 
@@ -291,19 +295,6 @@ async function getAsarPath() {
     return { path: response.customPath, isStore };
 }
 
-function assertMacAppIsNotRunning(asarPath) {
-    if (os.platform() !== 'darwin') return;
-    const appBundle = getMacAppBundlePath(asarPath);
-    if (!appBundle) return;
-    try {
-        execFileSync('/usr/bin/pgrep', ['-f', `${appBundle}/Contents/MacOS/`], { stdio: 'ignore' });
-        throw new Error(`Please quit ${path.basename(appBundle, '.app')} before patching or restoring it.`);
-    } catch (error) {
-        if (error.status === 1) return;
-        throw error;
-    }
-}
-
 function setMacAsarIntegrity(asarPath, archiveWithExpectedHeader = asarPath) {
     if (os.platform() !== 'darwin') return false;
     const infoPlist = getMacInfoPlistPath(asarPath);
@@ -399,12 +390,89 @@ function replaceArchiveWithRollback(newAsarPath, targetAsarPath, backupPath, app
     }
 }
 
+function restoreForReapply(asarPath, manifest) {
+    const inspection = inspectPatchStatus(asarPath);
+    if (!inspection.patched) return manifest;
+
+    assertMacAppIsNotRunning(asarPath);
+    const backupPath = findRestoreBackup(asarPath, manifest);
+    if (!backupPath || !fs.existsSync(backupPath)) {
+        throw new Error('Cannot reapply: no backup found to restore the original app safely.');
+    }
+
+    const spinner = ora('Restoring the original app before reapplying RTL...').start();
+    const restoreTempPath = `${asarPath}.codex-rtl-reapply-restore-${process.pid}`;
+    try {
+        if (os.platform() === 'darwin') {
+            if (!restoreMacBundleBackup(asarPath, backupPath)) {
+                throw new Error('The complete macOS signature backup is unavailable. Reinstall the official app before reapplying RTL.');
+            }
+        } else {
+            fs.copyFileSync(backupPath, restoreTempPath);
+            moveFileIntoPlace(restoreTempPath, asarPath);
+            setMacAsarIntegrity(asarPath, backupPath);
+        }
+        spinner.succeed('Original app restored. Applying the current RTL version...');
+        return readArchiveManifest(asarPath);
+    } catch (error) {
+        spinner.fail('Could not restore the original app for reapply.');
+        throw error;
+    } finally {
+        fs.rmSync(restoreTempPath, { force: true });
+    }
+}
+
+function printStatus(asarPath) {
+    const inspection = inspectPatchStatus(asarPath);
+    const { manifest } = inspection;
+    const installed = inspection.patched
+        ? (inspection.patchVersion ? `installed (${inspection.patchVersion})` : 'installed (legacy version unknown)')
+        : 'not detected';
+    const backup = inspection.backupExists ? 'available' : 'missing';
+    const recommendation = !inspection.patched
+        ? 'Run chatgpt-rtl to apply RTL.'
+        : needsReapply(inspection.patchVersion, pkg.version)
+            ? 'Run chatgpt-rtl --reapply after quitting the app.'
+            : 'No reapply is needed for this patch version.';
+
+    console.log(bold('\nChatGPT RTL status\n'));
+    console.log(`App: ${manifest.name || 'unknown'} ${manifest.version || 'unknown version'}`);
+    console.log(`Build: ${manifest.codexBuildNumber || 'unknown'}`);
+    console.log(`Target: ${asarPath}`);
+    console.log(`RTL patch: ${installed}`);
+    console.log(`Backup: ${backup}`);
+    console.log(`Recommended action: ${recommendation}\n`);
+}
+
 async function main() {
     let { path: asarPath, isStore } = await getAsarPath();
+    if (isStatus) {
+        try {
+            printStatus(asarPath);
+            return;
+        } catch (error) {
+            console.error(red(`\n✖ Could not inspect ChatGPT/Codex status: ${error.message}\n`));
+            process.exitCode = 1;
+            return;
+        }
+    }
     const operationLock = acquireOperationLock(asarPath);
     process.once('exit', () => operationLock.release());
     let workingAsarPath = asarPath;
     let manifest = readArchiveManifest(asarPath);
+
+    if (isReapply && !isStore) {
+        try {
+            manifest = restoreForReapply(asarPath, manifest);
+        } catch (error) {
+            console.error(red(`\n✖ ${error.message}\n`));
+            handleMacPermissionError(error);
+            process.exitCode = 1;
+            return;
+        }
+    } else if (isReapply) {
+        console.log(cyan('ℹ Microsoft Store Codex is rebuilt from its official source before patching. Continuing with a fresh patched copy.'));
+    }
 
     if (isPrepareUpdate) {
         if (os.platform() !== 'darwin' || isStore) {
@@ -610,6 +678,7 @@ async function main() {
 
         const loaderCode = `
 /* CODEX RTL PATCH START */
+/* CODEX RTL PATCH METADATA ${JSON.stringify({ version: pkg.version })} */
 try {
     const { app } = require('electron');
     app.on('browser-window-created', (event, win) => {

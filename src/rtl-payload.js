@@ -61,15 +61,25 @@
         // conversation title in the sidebar: a Persian/RTL title should read from
         // the right, but navigation and other application chrome remain native LTR.
         var CONVERSATION_SEL = '.thread-scroll-container';
-        var SIDEBAR_ROOT_SEL = 'aside.app-shell-left-panel,aside[data-testid*="sidebar"],[data-testid*="sidebar"]';
+        var SIDEBAR_ROOT_SEL = [
+            'aside.app-shell-left-panel',
+            'aside[data-testid*="sidebar"]',
+            '[data-testid*="sidebar"]',
+            '[data-slot*="sidebar"]',
+            '[aria-label*="Chats"]',
+            '[aria-label*="Conversations"]'
+        ].join(',');
         var SIDEBAR_THREAD_CONTROL_SEL = [
             'a[href*="/c/"]',
             'a[href*="/chat/"]',
             'a[href*="/threads/"]',
             'a[href*="thread"]',
             'a[href*="conversation"]',
+            '[data-thread-id]',
+            '[data-conversation-id]',
             '[data-testid*="thread"]',
-            '[data-testid*="conversation"]'
+            '[data-testid*="conversation"]',
+            '[data-testid*="history-item"]'
         ].join(',');
         var SIDEBAR_RTL_FLAG = 'data-codex-rtl-sidebar-title';
         // Chrome we must never touch through the global composer/input pass.
@@ -410,6 +420,15 @@
             return leaves.length ? leaves : [control];
         }
 
+        function isSidebarTitleControl(control) {
+            if (!control || !control.matches) return false;
+            // A data id is unambiguously a saved conversation. For URL-based
+            // matches require a real link so a generic toolbar wrapper cannot
+            // become a title candidate merely because its class contains "chat".
+            if (control.matches('[data-thread-id],[data-conversation-id],[data-testid*="thread"],[data-testid*="conversation"],[data-testid*="history-item"]')) return true;
+            return control.tagName === 'A' && control.matches('a[href*="/c/"],a[href*="/chat/"],a[href*="/threads/"],a[href*="thread"],a[href*="conversation"]');
+        }
+
         // Apply direction only to the visual title leaf. Never assign `dir` to
         // the sidebar action itself: its icon and context-menu controls must keep
         // their original placement and keyboard semantics.
@@ -417,6 +436,7 @@
             sidebarRoots().forEach(function (sidebar) {
                 qsa(sidebar, SIDEBAR_THREAD_CONTROL_SEL).forEach(function (control) {
                     if (control.closest('.rtl-widget-container')) return;
+                    if (!isSidebarTitleControl(control)) return;
                     sidebarTitleLeaves(control).forEach(function (title) {
                         var text = (title.textContent || '').trim();
                         if (firstStrong(text) === 'rtl') {
