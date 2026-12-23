@@ -88,10 +88,14 @@ The Microsoft Store version cannot be changed in place. The patcher copies it to
 | :--- | :--- |
 | `npx chatgpt-rtl` | **Auto-detect & patch** the installed ChatGPT app |
 | `npx chatgpt-rtl --asar "/path/to/app.asar"` | Patch an app in a non-standard location |
+| `npx chatgpt-rtl --status` | Read-only report: installed app, RTL patch version and backup availability |
+| `npx chatgpt-rtl --reapply` | Safely restore an existing patch, then apply the current RTL version |
 | `npx chatgpt-rtl --prepare-update` | macOS: restore the official signature and open ChatGPT for its normal updater |
 | `npx chatgpt-rtl --restore` | Revert the patch and restore the original app |
 
 The old command name `npx codex-rtl` still works.
+
+Use `--reapply` after updating this package. Quit ChatGPT/Codex first; the command refuses to proceed if the app is running or a safe backup is unavailable.
 
 <a id="uninstall"></a>
 
@@ -214,10 +218,14 @@ ChatGPT Smart RTL یک ابزار خط فرمان برای افزودن پشتی
 | :--- | :--- |
 | `npx chatgpt-rtl` | **تشخیص و پچ خودکار** برنامهٔ ChatGPT نصب‌شده |
 | `npx chatgpt-rtl --asar "/path/to/app.asar"` | پچ برنامه در مسیر غیرمعمول |
+| `npx chatgpt-rtl --status` | گزارش فقط‌خواندنی از برنامه، نگارش RTL و وجود بکاپ |
+| `npx chatgpt-rtl --reapply` | بازگردانی امن patch موجود و نصب نگارش فعلی RTL |
 | `npx chatgpt-rtl --prepare-update` | macOS: بازگردانی امضای رسمی و باز کردن ChatGPT برای update عادی |
 | `npx chatgpt-rtl --restore` | بازگردانی برنامه به نسخهٔ اصلی |
 
 نام قدیمی `npx codex-rtl` هم همچنان کار می‌کند.
+
+پس از به‌روزرسانی این ابزار، ابتدا ChatGPT/Codex را کامل ببندید و سپس `--reapply` را اجرا کنید. اگر برنامه باز باشد یا بکاپ امن در دسترس نباشد، دستور متوقف می‌شود.
 
 ### بازگردانی به حالت اولیه (Uninstall)
 
