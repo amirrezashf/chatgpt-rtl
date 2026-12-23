@@ -36,6 +36,8 @@ function run(config) {
     const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>
         <aside class="app-shell-left-panel">
             <nav role="navigation"><a id="nav-item">مهمة جديدة</a><a>الدردشة</a></nav>
+            <a href="/c/fa-thread"><span id="fa-thread-title">پروژهٔ فارسی Codex</span></a>
+            <a href="/c/en-thread"><span id="en-thread-title">English project title</span></a>
         </aside>
         <main>
             <div class="thread-scroll-container">
@@ -69,6 +71,7 @@ function run(config) {
 const DEFAULT = {
     faFont: '', enFont: '', codeFont: '', lh: '1.6', textSize: '16',
     isRTL: true, directionMode: 'smart', forceRTL: false, fixAtSign: true,
+    fontMode: 'repo', settingsLanguage: 'en',
     runtime: { patchVersion: '1.7.1-test', appVersion: '26.1201.41126', appBuild: '33981' }
 };
 
@@ -121,9 +124,59 @@ test('widget exposes the RTL toggle, direction mode, font presets, size, and run
     assert.equal(doc.getElementById('rtl-toggle-btn').getAttribute('role'), 'switch');
     assert.equal(doc.getElementById('rtl-direction-mode').value, 'smart');
     assert.equal(doc.getElementById('rtl-font-preset').value, 'default');
+    assert.equal(doc.getElementById('rtl-font-mode').value, 'repo');
+    assert.equal(doc.getElementById('rtl-language').value, 'en');
     assert.equal(doc.getElementById('rtl-size-input').value, '16');
     assert.match(doc.getElementById('rtl-status').textContent, /ChatGPT 26\.1201\.41126/);
     assert.match(doc.getElementById('rtl-status').textContent, /Patch 1\.7\.1-test/);
+});
+
+test('Persian settings use an RTL panel with clear Persian labels', () => {
+    const { window } = run(Object.assign({}, DEFAULT, { settingsLanguage: 'fa' }));
+    const doc = window.document;
+    const widget = doc.querySelector('.rtl-widget-container');
+
+    assert.ok(widget.classList.contains('rtl-widget-fa'));
+    assert.equal(widget.getAttribute('dir'), 'rtl');
+    assert.equal(widget.getAttribute('lang'), 'fa');
+    assert.equal(doc.getElementById('rtl-language').value, 'fa');
+    assert.equal(doc.querySelector('[data-i18n="language"]').textContent, 'زبان پنل');
+    assert.equal(doc.getElementById('rtl-font-mode').querySelector('option[value="codex"]').textContent, 'فونت انتخاب‌شده در Codex');
+});
+
+test('language selector switches the settings panel to Persian RTL at runtime', () => {
+    const { window } = run(DEFAULT);
+    const doc = window.document;
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+        const language = doc.getElementById('rtl-language');
+        language.value = 'fa';
+        language.dispatchEvent(new window.Event('change', { bubbles: true }));
+        assert.ok(doc.querySelector('.rtl-widget-container').classList.contains('rtl-widget-fa'));
+        assert.equal(doc.querySelector('.rtl-widget-container').getAttribute('dir'), 'rtl');
+        assert.equal(doc.querySelector('[data-i18n="textDirection"]').textContent, 'جهت متن');
+    } finally {
+        console.log = originalLog;
+    }
+});
+
+test('Codex font mode does not override Codex typography and disables extension font inputs', () => {
+    const { window } = run(Object.assign({}, DEFAULT, { fontMode: 'codex', codeFont: 'Menlo' }));
+    const doc = window.document;
+    const css = doc.getElementById('codex-rtl-style').textContent;
+
+    assert.equal(doc.getElementById('rtl-font-mode').value, 'codex');
+    assert.equal(doc.getElementById('rtl-font-preset').disabled, true);
+    assert.equal(doc.getElementById('rtl-fafont-input').disabled, true);
+    assert.ok(!css.includes('PersianOnlyFont'), 'Codex font mode must not inject the bundled font');
+    assert.ok(!css.includes('--diffs-font-family'), 'Codex font mode must not override code font variables');
+
+    const mode = doc.getElementById('rtl-font-mode');
+    mode.value = 'repo';
+    mode.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(doc.getElementById('rtl-font-preset').disabled, false);
+    assert.match(doc.getElementById('codex-rtl-style').textContent, /PersianOnlyFont/);
 });
 
 test('widget controls update RTL state, presets, text size, and direction mode', () => {
@@ -187,6 +240,19 @@ test('RTL is scoped to the conversation: sidebar/chrome stays LTR', () => {
     const css = window.document.getElementById('codex-rtl-baseline').textContent;
     assert.ok(css.includes('.thread-scroll-container'), 'baseline CSS should be scoped to the thread');
     assert.ok(!/(^|,|\})\s*div\s*\{unicode-bidi:plaintext/.test(css), 'baseline must not flip every div');
+});
+
+test('only Persian conversation titles in the Codex sidebar are right-aligned', () => {
+    const { window } = run(DEFAULT);
+    const doc = window.document;
+    const persianTitle = doc.getElementById('fa-thread-title');
+    const englishTitle = doc.getElementById('en-thread-title');
+    const navigationLabel = doc.getElementById('nav-item');
+
+    assert.equal(persianTitle.getAttribute('data-codex-rtl-sidebar-title'), 'rtl');
+    assert.equal(englishTitle.hasAttribute('data-codex-rtl-sidebar-title'), false);
+    assert.equal(navigationLabel.hasAttribute('data-codex-rtl-sidebar-title'), false);
+    assert.match(doc.getElementById('codex-rtl-style').textContent, /data-codex-rtl-sidebar-title/);
 });
 
 test('bare arithmetic is isolated as an LTR island', () => {

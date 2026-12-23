@@ -667,7 +667,8 @@ try {
                 // Read config
                 let rtlConfig = {
                     faFont: '', enFont: '', codeFont: '', lh: '1.6', textSize: '16',
-                    isRTL: true, directionMode: 'smart', forceRTL: false, fixAtSign: true
+                    isRTL: true, directionMode: 'smart', forceRTL: false, fixAtSign: true,
+                    fontMode: 'repo', settingsLanguage: 'en'
                 };
                 try {
                     const primaryConfig = path.join(require('os').homedir(), '.chatgpt-rtl.json');
