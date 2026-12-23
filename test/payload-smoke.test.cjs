@@ -43,6 +43,8 @@ function run(config) {
             <div class="thread-scroll-container">
                 <div dir="auto"><span>مرحبا كيف حالك اليوم يا صديقي</span></div>
                 <p>Hello world, this is a plain English paragraph.</p>
+                <p id="english-led-mixed">Codex را در macOS باز کنید، سپس گزینهٔ Update را انتخاب کنید.</p>
+                <p id="filename-led-mixed">package.json را باز کنید و مقدار version را تغییر دهید.</p>
                 <div>النتيجة هي 2 + 3 = 5 تمام</div>
                 <pre><code>const x = 1 + 2;</code></pre>
             </div>
@@ -229,6 +231,46 @@ test('Arabic block gets dir=rtl, English stays LTR', () => {
     const english = window.document.querySelector('.thread-scroll-container > p');
     assert.strictEqual(arabic.getAttribute('dir'), 'rtl');
     assert.notStrictEqual(english.getAttribute('dir'), 'rtl');
+});
+
+test('English-led mixed paragraphs stay LTR while filename-led Persian prose stays RTL', () => {
+    const { window } = run(DEFAULT);
+    const doc = window.document;
+    const englishLed = doc.getElementById('english-led-mixed');
+    const filenameLed = doc.getElementById('filename-led-mixed');
+
+    assert.strictEqual(englishLed.getAttribute('dir'), 'ltr');
+    assert.strictEqual(filenameLed.getAttribute('dir'), 'rtl');
+});
+
+test('composer direction updates live without rewriting its editor DOM', () => {
+    const { window } = run(DEFAULT);
+    const composer = window.document.getElementById('composer');
+
+    composer.textContent = 'Codex را باز کنید';
+    composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.strictEqual(composer.style.direction, 'ltr');
+    assert.strictEqual(composer.style.textAlign, 'left');
+
+    composer.textContent = 'فارسی را در Codex باز کنید';
+    composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.strictEqual(composer.style.direction, 'rtl');
+    assert.strictEqual(composer.style.textAlign, 'right');
+});
+
+test('streaming English-led chat content keeps its LTR base direction live', async () => {
+    const { window } = run(DEFAULT);
+    const thread = window.document.querySelector('.thread-scroll-container');
+    const message = window.document.createElement('p');
+    message.textContent = 'Codex';
+    thread.appendChild(message);
+
+    await new Promise(resolve => window.setTimeout(resolve, 80));
+    assert.notStrictEqual(message.getAttribute('dir'), 'rtl');
+
+    message.textContent = 'Codex را در macOS باز کنید، سپس Update را بزنید.';
+    await new Promise(resolve => window.setTimeout(resolve, 80));
+    assert.strictEqual(message.getAttribute('dir'), 'ltr');
 });
 
 test('RTL is scoped to the conversation: sidebar/chrome stays LTR', () => {
