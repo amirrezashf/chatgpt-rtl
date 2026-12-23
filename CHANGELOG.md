@@ -6,6 +6,22 @@ All notable changes to Codex Smart RTL are documented here.
 
 - No unreleased changes.
 
+## [1.8.5] - 2026-12-23
+
+### Added
+
+- **Patch status:** `--status` gives a read-only report of the detected desktop app, app build, RTL patch state/version, backup availability, and the next safe action.
+- **Safe reapply:** `--reapply` restores the matching official backup before applying the current patch. Legacy patches without embedded version metadata are identified and can be refreshed.
+- **Broader sidebar title support:** current Codex conversation controls are recognized by stable route, data-id, and test-id patterns. Persian, Arabic, and Hebrew titles are right-aligned, while unrelated sidebar controls stay unchanged.
+
+### Fixed
+
+- **Live-bundle protection:** macOS now inspects the actual process list for every process inside the selected app bundle. Patching, restoring, update preparation, and reapply are refused while the app is running.
+
+### Validation
+
+- Source-only test run passes all 79 tests, including status metadata, safe process blocking, Arabic/Hebrew sidebar titles, and unrelated-sidebar-control regression coverage.
+
 ## [1.8.1] - 2026-12-14
 
 ### Changed
