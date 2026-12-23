@@ -159,29 +159,34 @@
             el.style.direction = '';
         }
 
-        // --- HYBRID DIRECTION DETECTION ---
+        // --- BLOCK DIRECTION DETECTION ---
+        // A block's base direction must follow its first *meaningful* strong
+        // character. Treating every mixed block as RTL makes prose such as
+        // "Codex را باز کنید" start on the wrong side and scrambles neutral
+        // punctuation, paths and numbers. A leading filename/URL/path is an
+        // exception: it is metadata, not natural-language prose, so remove only
+        // that recognised noise before choosing a direction.
+        function preferredBlockDirection(text) {
+            if (!text || !text.trim()) return null;
+            var first = firstStrong(text);
+            if (first === 'rtl') return 'rtl';
+            var stripped = stripLeadingLTR(text);
+            if (stripped !== text) {
+                var afterMetadata = firstStrong(stripped);
+                if (afterMetadata) return afterMetadata;
+            }
+            return first;
+        }
+
         function detectElDir(el) {
-            var full = el.textContent || '';
-            if (!hasRTL(full)) return null;
             var noCode = textWithoutCode(el);
-            var d = firstStrong(noCode);
-            if (d === 'rtl') return 'rtl';
-            var stripped = stripLeadingLTR(noCode);
-            d = firstStrong(stripped);
-            if (d === 'rtl') return 'rtl';
-            // RTL chars exist but hide behind code/filenames -> treat as RTL.
-            return 'rtl';
+            if (!hasRTL(noCode)) return null;
+            return preferredBlockDirection(noCode) || 'rtl';
         }
 
         function detectTextDir(text) {
             if (!text || !text.trim()) return null;
-            var d = firstStrong(text);
-            if (d === 'rtl') return 'rtl';
-            if (!hasRTL(text)) return 'ltr';
-            var stripped = stripLeadingLTR(text);
-            d = firstStrong(stripped);
-            if (d === 'rtl') return 'rtl';
-            return 'rtl';
+            return preferredBlockDirection(text) || (hasRTL(text) ? 'rtl' : 'ltr');
         }
 
         // querySelectorAll that INCLUDES root itself if it matches
@@ -361,19 +366,22 @@
             });
         }
 
+        function processInputElement(input) {
+            // The composer is the only rich-text input we direct. Never touch
+            // inputs that live in the app chrome (e.g. sidebar search). This
+            // changes styles only; it never rewrites an editor-owned DOM tree.
+            if (!input || input.closest(CHROME_SEL)) return;
+            var text = input.textContent || input.innerText || input.value || '';
+            var dir = detectTextDir(text);
+            if (dir === 'rtl') {
+                input.style.direction = 'rtl'; input.style.textAlign = 'right';
+            } else {
+                input.style.direction = 'ltr'; input.style.textAlign = 'left';
+            }
+        }
+
         function processInput() {
-            document.querySelectorAll(WRITING_SEL).forEach(function (input) {
-                // The composer is the only rich-text input we direct. Never touch
-                // inputs that live in the app chrome (e.g. sidebar search).
-                if (input.closest(CHROME_SEL)) return;
-                var text = input.textContent || input.innerText || input.value || '';
-                var dir = detectTextDir(text);
-                if (dir === 'rtl') {
-                    input.style.direction = 'rtl'; input.style.textAlign = 'right';
-                } else {
-                    input.style.direction = 'ltr'; input.style.textAlign = 'left';
-                }
-            });
+            document.querySelectorAll(WRITING_SEL).forEach(processInputElement);
         }
 
         function sidebarRoots() {
@@ -662,6 +670,15 @@
                     document.execCommand('insertText', false, '@');
                 }
             }
+        }, { capture: true });
+
+        // Editors intentionally stay out of the MutationObserver to prevent a
+        // React/Lexical mutation loop. Their native input event is safe, so this
+        // keeps direction correct as the first typed word changes live.
+        document.addEventListener('input', function (e) {
+            if (!rtlEnabled) return;
+            var target = e.target && e.target.closest ? e.target.closest(WRITING_SEL) : null;
+            if (target) processInputElement(target);
         }, { capture: true });
 
         // Persist config back to the main process via the console channel that
